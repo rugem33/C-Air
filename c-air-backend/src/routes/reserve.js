@@ -95,15 +95,22 @@ router.post('/', async (req, res) => {
       { autoCommit: false }
     );
 
-    await conn.execute(
+    // 잔여석 확인과 차감을 한 문장으로 처리한다. 따로 조회한 뒤 차감하면
+    // 그 사이에 다른 예약이 끼어들어 초과 예약이 생길 수 있다.
+    const seatUpdate = await conn.execute(
       `UPDATE D202102669.SEATS
           SET NO_OF_SEATS = NO_OF_SEATS - 1
         WHERE FLIGHTNO = :flightNo
           AND DEPARTUREDATETIME = TO_DATE(:dtString, 'YYYY-MM-DD HH24:MI:SS')
-          AND SEATCLASS = :seatClass`,
+          AND SEATCLASS = :seatClass
+          AND NO_OF_SEATS > 0`,
       { flightNo, dtString, seatClass },
       { autoCommit: false }
     );
+    if (seatUpdate.rowsAffected === 0) {
+      await conn.rollback(); // 위에서 넣은 RESERVE도 취소
+      return res.status(409).json({ message: '남은 좌석이 없습니다.' });
+    }
 
     await conn.commit();
     console.log('[Reserve] ✅ 예약 및 좌석 감소 완료');
@@ -147,6 +154,7 @@ router.post('/', async (req, res) => {
     res.json({ message: '예약이 완료되었습니다.' });
 
   } catch (err) {
+    if (conn) await conn.rollback();
     console.error('[Reserve] ❌ 예약 중 에러:', err);
 
     // 중복 예약 시 UNIQUE 제약 위반 처리

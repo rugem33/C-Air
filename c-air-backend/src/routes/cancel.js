@@ -31,7 +31,22 @@ router.post('/', async (req, res) => {
   try {
     conn = await pool.getConnection();
 
-    // 1) CANCEL 테이블에 삽입
+    // 1) RESERVE 테이블에서 삭제 (예약이 없으면 좌석을 늘리지 않고 끝낸다)
+    const deleted = await conn.execute(
+      `DELETE FROM D202102669.RESERVE
+         WHERE FLIGHTNO           = :flightNo
+           AND DEPARTUREDATETIME  = TO_TIMESTAMP(:dtString, 'YYYY-MM-DD HH24:MI:SS')
+           AND SEATCLASS          = :seatClass
+           AND CNO                = :cno`,
+      { flightNo, dtString, seatClass, cno },
+      { autoCommit: false }
+    );
+    if (deleted.rowsAffected === 0) {
+      await conn.rollback();
+      return res.status(404).json({ message: '취소할 예약이 없습니다.' });
+    }
+
+    // 2) CANCEL 테이블에 삽입
     await conn.execute(
       `INSERT INTO D202102669.CANCEL (
          FLIGHTNO,
@@ -49,17 +64,6 @@ router.post('/', async (req, res) => {
          :cno
        )`,
       { flightNo, dtString, seatClass, refund, cno },
-      { autoCommit: false }
-    );
-
-    // 2) RESERVE 테이블에서 삭제
-    await conn.execute(
-      `DELETE FROM D202102669.RESERVE
-         WHERE FLIGHTNO           = :flightNo
-           AND DEPARTUREDATETIME  = TO_TIMESTAMP(:dtString, 'YYYY-MM-DD HH24:MI:SS')
-           AND SEATCLASS          = :seatClass
-           AND CNO                = :cno`,
-      { flightNo, dtString, seatClass, cno },
       { autoCommit: false }
     );
 
